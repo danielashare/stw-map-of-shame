@@ -1,14 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useFetcher } from "react-router";
-import { SpillageStatus, type SpillageHistoryEntry } from "~/scripts/spillage-types";
+import { SpillageStatus, STATUS_META, type SpillageHistoryEntry } from "~/scripts/spillage-types";
 
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-
-const STATUS_META: Record<SpillageStatus, { label: string; color: string }> = {
-  [SpillageStatus.Start]: { label: "Spilling", color: "#d03b3b" },
-  [SpillageStatus.Stop]: { label: "Not spilling", color: "#0ca30c" },
-  [SpillageStatus.Offline]: { label: "Offline", color: "#898781" },
-};
 
 interface Segment {
   status: SpillageStatus;
