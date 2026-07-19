@@ -6,6 +6,7 @@
     "build": "react-router build",
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
+    "cron": "tsx app/scripts/cron.ts",
     "typecheck": "react-router typegen && tsc"
   },
   "dependencies": {
@@ -17,7 +18,8 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-leaflet": "^5.0.0",
-    "react-router": "7.14.0"
+    "react-router": "7.14.0",
+    "tsx": "^4.20.6"
   },
   "devDependencies": {
     "@react-router/dev": "7.14.0",

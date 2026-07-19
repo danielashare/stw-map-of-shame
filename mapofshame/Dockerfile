@@ -1,6 +1,6 @@
 FROM node:24-alpine
 
-RUN apk add --no-cache dumb-init busybox-suid
+RUN apk add --no-cache dumb-init
 
 RUN corepack enable && corepack prepare pnpm@11 --activate
 
@@ -10,8 +10,8 @@ COPY . /app
 RUN pnpm install --frozen-lockfile
 RUN pnpm run build
 
-# Start script to launch both cron and the app
 COPY start.sh /start.sh
-RUN chmod +x /start.sh
+COPY poller.sh /poller.sh
+RUN chmod +x /start.sh /poller.sh
 
 CMD ["/usr/bin/dumb-init", "/start.sh"]

@@ -1,0 +1,20 @@
+services:
+  app:
+    build: ./mapofshame
+    environment:
+      - DB_PATH=/data/local.db
+    volumes:
+      - sqlite-data:/data
+    ports:
+      - "3000:3000"
+
+  poller:
+    build: ./mapofshame
+    command: /poller.sh
+    environment:
+      - DB_PATH=/data/local.db
+    volumes:
+      - sqlite-data:/data
+
+volumes:
+  sqlite-data:
