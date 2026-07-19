@@ -1,12 +1,53 @@
+import L from "leaflet";
+import { useEffect, useRef } from "react";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
-import { MapContainer, TileLayer, GeoJSON } from "react-leaflet";
+import { MapContainer, TileLayer, GeoJSON, useMap } from "react-leaflet";
 import Details from "./details";
 import { useLocation, useNavigate } from "react-router";
 import type { Spillage } from "~/scripts/spillages";
+import { STATUS_META, SpillageStatus } from "~/scripts/spillage-types";
+
+const MIN_ZOOM = 5;
+const MAX_ZOOM = 15;
+const INITIAL_ZOOM = 6;
+const MIN_MARKER_RADIUS = 3;
+const MAX_MARKER_RADIUS = 9;
+
+function radiusForZoom(zoom: number): number {
+  const t = (zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
+  return MIN_MARKER_RADIUS + t * (MAX_MARKER_RADIUS - MIN_MARKER_RADIUS);
+}
+
+// Leaflet's GeoJSON layer only calls pointToLayer once, at creation, so the
+// initial zoom's radius sticks even as the user zooms. This keeps every
+// circleMarker's radius in sync with the current zoom level instead.
+function ZoomScaledMarkers({ layerRef }: { layerRef: React.RefObject<L.GeoJSON | null> }) {
+  const map = useMap();
+
+  useEffect(() => {
+    function updateRadii() {
+      const radius = radiusForZoom(map.getZoom());
+      layerRef.current?.eachLayer((layer) => {
+        if (layer instanceof L.CircleMarker) {
+          layer.setRadius(radius);
+        }
+      });
+    }
+
+    updateRadii();
+    map.on("zoomend", updateRadii);
+    return () => {
+      map.off("zoomend", updateRadii);
+    };
+  }, [map, layerRef]);
+
+  return null;
+}
 
 export default function SpillageMap({ data }: { data: Spillage[] }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const geoJsonRef = useRef<L.GeoJSON | null>(null);
 
   // Derive selectedFeature from URL param
   const urlParams = new URLSearchParams(location.search);
@@ -38,18 +79,32 @@ export default function SpillageMap({ data }: { data: Spillage[] }) {
     <div className="fullscreen-map">
       <MapContainer
         center={[55.3781, -3.4360]}
-        zoom={6}
-        minZoom={5}
-        maxZoom={15}
+        zoom={INITIAL_ZOOM}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
         bounds={[[49.5, -10.5], [61.0, 2.0]]}
         style={{ height: "100%", width: "100%" }}
       >
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-        <GeoJSON data={geoJsonData} onEachFeature={(feature, layer) => {
-          layer.on({
-            click: () => handleFeatureClick(feature)
-          });
-        }} />
+        <GeoJSON
+          ref={geoJsonRef}
+          data={geoJsonData}
+          pointToLayer={(feature, latlng) =>
+            L.circleMarker(latlng, {
+              radius: radiusForZoom(INITIAL_ZOOM),
+              weight: 2,
+              color: "#fff",
+              fillColor: STATUS_META[feature.properties?.Status as SpillageStatus]?.color ?? STATUS_META[SpillageStatus.Offline].color,
+              fillOpacity: 0.9,
+            })
+          }
+          onEachFeature={(feature, layer) => {
+            layer.on({
+              click: () => handleFeatureClick(feature)
+            });
+          }}
+        />
+        <ZoomScaledMarkers layerRef={geoJsonRef} />
       </MapContainer>
       {selectedFeature && (
         <Details selectedFeature={selectedFeature} setSelectedFeature={handleFeatureClick} />

@@ -30,3 +30,9 @@ export interface SpillageHistoryEntry {
     status: SpillageStatus;
     recorded_at: number;
 }
+
+export const STATUS_META: Record<SpillageStatus, { label: string; color: string }> = {
+    [SpillageStatus.Start]: { label: "Spilling", color: "#d03b3b" },
+    [SpillageStatus.Stop]: { label: "Not spilling", color: "#2a78d6" },
+    [SpillageStatus.Offline]: { label: "Offline", color: "#898781" },
+};
