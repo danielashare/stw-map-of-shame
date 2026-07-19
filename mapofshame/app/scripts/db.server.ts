@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-const dbPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "local.db");
+const dbPath = process.env.DB_PATH ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "local.db");
 const db = new Database(dbPath);
 
 db.exec(`
@@ -25,13 +25,14 @@ db.exec(`
     )
 `);
 
-// 2 = offline(?), 1 = spilling, 0 = not spilling
+// status matches SpillageStatus: -1 = Offline, 0 = Stop (not spilling), 1 = Start (spilling)
 db.exec(`
     CREATE TABLE IF NOT EXISTS spillage_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         spillage_id INTEGER,
-        spilling INTEGER, 
-        recorded_at INTEGER
+        status INTEGER,
+        recorded_at INTEGER,
+        FOREIGN KEY (spillage_id) REFERENCES spillages(id)
     );
     CREATE INDEX IF NOT EXISTS spillage_id_idx ON spillage_history (spillage_id);
 `);

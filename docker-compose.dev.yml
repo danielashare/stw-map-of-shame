@@ -10,3 +10,13 @@ services:
     working_dir: /app
     ports:
       - "3000:3000"
+
+  poller:
+    build: ./mapofshame
+    command: sh -c "pnpm install && sh poller.sh"
+    environment:
+      - CI=true
+    volumes:
+      - ./mapofshame:/app
+      - /app/node_modules
+    working_dir: /app

@@ -2,6 +2,7 @@
 import React from "react";
 import type { Feature, Geometry } from "geojson";
 import type { Spillage } from "~/scripts/spillages";
+import SpillageHistoryChart from "./spillage-history-chart";
 
 interface DetailsParams {
     selectedFeature: Feature<Geometry, Spillage["properties"]> | null,
@@ -129,6 +130,9 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
               ))}
             </tbody>
           </table>
+          {selectedFeature.id != null && (
+            <SpillageHistoryChart spillageId={Number(selectedFeature.id)} />
+          )}
         </div>
       </div>
     );

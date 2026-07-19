@@ -1,21 +1,14 @@
 // app/routes/home.tsx
 import { lazy, Suspense } from "react";
 import { useLoaderData } from "react-router";
-import { fetchSpillages, fetchSpillagesFromDB } from "../../scripts/spillages";
+import { fetchSpillagesFromDB } from "../../scripts/spillages";
 import type { Spillage } from "../../scripts/spillages";
-import { env } from "process";
 import ClientOnly from "~/components/ClientOnly";
 
 const Map = lazy(() => import("./map"));
 
 export async function loader(): Promise<{ spillages: Spillage[] }> {
-  let spillages: Spillage[];
-  if (env.NODE_ENV === "development") {
-    spillages = await fetchSpillages();
-  } else {
-    spillages = await fetchSpillagesFromDB();
-  }
-
+  const spillages = await fetchSpillagesFromDB();
   return { spillages };
 }
 
