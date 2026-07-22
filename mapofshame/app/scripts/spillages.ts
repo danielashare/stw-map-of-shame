@@ -2,6 +2,7 @@ import type { Feature } from "geojson";
 import { URL } from "url";
 import db from "./db.server";
 import { SpillageStatus, type Spillage, type SpillageHistoryEntry } from "./spillage-types";
+import { fetchCurrentPrecipitation } from "./weather.server";
 
 async function fetchSpillages(): Promise<Spillage[]> {
     let allData: Spillage[] = [];
@@ -38,16 +39,16 @@ async function fetchSpillages(): Promise<Spillage[]> {
 function writeSpillagesToDB(spillages: Spillage[]) {
     const insert = db.prepare(`
         INSERT INTO spillages (
-            id, types, geometry_type, geometry_coordinates, OBJECTID, ExternalId, Company, Status, StatusStart, LatestEventStart, LatestEventEnd, Latitude, Longitude, ReceivingWaterCourse, LastUpdated
+            ExternalId, id, types, geometry_type, geometry_coordinates, OBJECTID, Company, Status, StatusStart, LatestEventStart, LatestEventEnd, Latitude, Longitude, ReceivingWaterCourse, LastUpdated
         ) VALUES (
-            @id, @types, @geometry_type, @geometry_coordinates, @OBJECTID, @ExternalId, @Company, @Status, @StatusStart, @LatestEventStart, @LatestEventEnd, @Latitude, @Longitude, @ReceivingWaterCourse, @LastUpdated
+            @ExternalId, @id, @types, @geometry_type, @geometry_coordinates, @OBJECTID, @Company, @Status, @StatusStart, @LatestEventStart, @LatestEventEnd, @Latitude, @Longitude, @ReceivingWaterCourse, @LastUpdated
         )
-        ON CONFLICT(id) DO UPDATE SET
+        ON CONFLICT(ExternalId) DO UPDATE SET
+            id = excluded.id,
             types = excluded.types,
             geometry_type = excluded.geometry_type,
             geometry_coordinates = excluded.geometry_coordinates,
             OBJECTID = excluded.OBJECTID,
-            ExternalId = excluded.ExternalId,
             Company = excluded.Company,
             Status = excluded.Status,
             StatusStart = excluded.StatusStart,
@@ -62,12 +63,12 @@ function writeSpillagesToDB(spillages: Spillage[]) {
     const insertMany = db.transaction((spillages: Spillage[]) => {
         for (const spillage of spillages) {
             insert.run({
+                ExternalId: spillage.properties.Id,
                 id: spillage.id,
                 types: spillage.type,
                 geometry_type: spillage.geometry.type,
                 geometry_coordinates: JSON.stringify(spillage.geometry.coordinates),
                 OBJECTID: spillage.properties.OBJECTID,
-                ExternalId: spillage.properties.Id,
                 Company: spillage.properties.Company,
                 Status: spillage.properties.Status,
                 StatusStart: spillage.properties.StatusStart,
@@ -131,35 +132,57 @@ function fetchSpillagesFromDB(): Spillage[] {
     return (stmt.all() as SpillageRow[]).map(rowToSpillage);
 }
 
-function writeSpillageHistory(spillages: Spillage[], recordedAt: number) {
+async function writeSpillageHistory(spillages: Spillage[], recordedAt: number) {
     const latestStatus = db.prepare(`
         SELECT status FROM spillage_history WHERE spillage_id = ? ORDER BY recorded_at DESC LIMIT 1
     `);
     const insert = db.prepare(`
-        INSERT INTO spillage_history (spillage_id, status, recorded_at) VALUES (?, ?, ?)
+        INSERT INTO spillage_history (spillage_id, status, recorded_at, precipitation_mm) VALUES (?, ?, ?, ?)
     `);
 
-    const insertChanged = db.transaction((spillages: Spillage[]) => {
-        for (const spillage of spillages) {
-            const previous = latestStatus.get(spillage.id) as { status: SpillageStatus } | undefined;
-            if (!previous || previous.status !== spillage.properties.Status) {
-                insert.run(spillage.id, spillage.properties.Status, recordedAt);
-            }
+    const changed = spillages.filter((spillage) => {
+        const previous = latestStatus.get(spillage.properties.Id) as { status: SpillageStatus } | undefined;
+        return !previous || previous.status !== spillage.properties.Status;
+    });
+
+    console.log(`${changed.length} spillage(s) changed status since last run`);
+
+    // better-sqlite3 transactions must run synchronously, so the async weather
+    // fetch has to complete before the insert transaction opens.
+    const precipitationByExternalId = await fetchCurrentPrecipitation(
+        changed.map((spillage) => ({
+            id: spillage.properties.Id,
+            lat: spillage.properties.Latitude,
+            lon: spillage.properties.Longitude,
+        }))
+    );
+
+    const withWeatherData = [...precipitationByExternalId.values()].filter((v) => v !== null).length;
+    console.log(`Weather lookup returned data for ${withWeatherData}/${changed.length} changed spillage(s)`);
+
+    const insertChanged = db.transaction((changed: Spillage[]) => {
+        for (const spillage of changed) {
+            insert.run(
+                spillage.properties.Id,
+                spillage.properties.Status,
+                recordedAt,
+                precipitationByExternalId.get(spillage.properties.Id) ?? null
+            );
         }
     });
 
-    insertChanged(spillages);
+    insertChanged(changed);
 }
 
-function fetchSpillageHistory(spillageId: number, since: number): SpillageHistoryEntry[] {
+function fetchSpillageHistory(spillageId: string, since: number): SpillageHistoryEntry[] {
     const priorState = db.prepare(`
-        SELECT status, recorded_at FROM spillage_history
+        SELECT status, recorded_at, precipitation_mm FROM spillage_history
         WHERE spillage_id = ? AND recorded_at < ?
         ORDER BY recorded_at DESC LIMIT 1
     `).get(spillageId, since) as SpillageHistoryEntry | undefined;
 
     const withinWindow = db.prepare(`
-        SELECT status, recorded_at FROM spillage_history
+        SELECT status, recorded_at, precipitation_mm FROM spillage_history
         WHERE spillage_id = ? AND recorded_at >= ?
         ORDER BY recorded_at ASC
     `).all(spillageId, since) as SpillageHistoryEntry[];
@@ -167,10 +190,22 @@ function fetchSpillageHistory(spillageId: number, since: number): SpillageHistor
     return priorState ? [priorState, ...withinWindow] : withinWindow;
 }
 
+function describeStatusCounts(spillages: Spillage[]): string {
+    const counts = new Map<SpillageStatus, number>();
+    for (const spillage of spillages) {
+        counts.set(spillage.properties.Status, (counts.get(spillage.properties.Status) ?? 0) + 1);
+    }
+    return [SpillageStatus.Start, SpillageStatus.Stop, SpillageStatus.Offline]
+        .map((status) => `${SpillageStatus[status]}: ${counts.get(status) ?? 0}`)
+        .join(", ");
+}
+
 async function fetchAndStoreSpillages() {
     const spillages = await fetchSpillages();
+    console.log(`Fetched ${spillages.length} spillages (${describeStatusCounts(spillages)})`);
+
     writeSpillagesToDB(spillages);
-    writeSpillageHistory(spillages, Date.now());
+    await writeSpillageHistory(spillages, Date.now());
 }
 
 export {

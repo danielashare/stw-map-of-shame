@@ -29,6 +29,7 @@ export interface Spillage {
 export interface SpillageHistoryEntry {
     status: SpillageStatus;
     recorded_at: number;
+    precipitation_mm: number | null;
 }
 
 export const STATUS_META: Record<SpillageStatus, { label: string; color: string }> = {

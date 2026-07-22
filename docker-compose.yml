@@ -4,7 +4,7 @@ services:
     environment:
       - DB_PATH=/data/local.db
     volumes:
-      - sqlite-data:/data
+      - ./data:/data
     ports:
       - "3000:3000"
 
@@ -14,7 +14,4 @@ services:
     environment:
       - DB_PATH=/data/local.db
     volumes:
-      - sqlite-data:/data
-
-volumes:
-  sqlite-data:
+      - ./data:/data

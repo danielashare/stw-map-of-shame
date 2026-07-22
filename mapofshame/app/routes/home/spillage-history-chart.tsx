@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { useFetcher } from "react-router";
+import { useState } from "react";
 import { SpillageStatus, STATUS_META, type SpillageHistoryEntry } from "~/scripts/spillage-types";
 
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -8,6 +7,7 @@ interface Segment {
   status: SpillageStatus;
   start: number;
   end: number;
+  precipitationMm: number | null;
 }
 
 function buildSegments(history: SpillageHistoryEntry[], windowStart: number, windowEnd: number): Segment[] {
@@ -18,7 +18,7 @@ function buildSegments(history: SpillageHistoryEntry[], windowStart: number, win
     const start = Math.max(history[i].recorded_at, windowStart);
     const end = i + 1 < history.length ? history[i + 1].recorded_at : windowEnd;
     if (end <= start) continue;
-    segments.push({ status: history[i].status, start, end });
+    segments.push({ status: history[i].status, start, end, precipitationMm: history[i].precipitation_mm });
   }
   return segments;
 }
@@ -34,21 +34,16 @@ function formatDate(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-export default function SpillageHistoryChart({ spillageId }: { spillageId: number }) {
-  const fetcher = useFetcher<{ history: SpillageHistoryEntry[] }>();
-  const [hovered, setHovered] = useState<number | null>(null);
-  const loadedFor = useRef<number | null>(null);
+interface SpillageHistoryChartProps {
+  history: SpillageHistoryEntry[];
+  loading: boolean;
+}
 
-  useEffect(() => {
-    if (loadedFor.current === spillageId) return;
-    loadedFor.current = spillageId;
-    fetcher.load(`/api/spillage-history/${spillageId}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spillageId]);
+export default function SpillageHistoryChart({ history, loading }: SpillageHistoryChartProps) {
+  const [hovered, setHovered] = useState<number | null>(null);
 
   const now = Date.now();
   const windowStart = now - WINDOW_MS;
-  const history = fetcher.data?.history ?? [];
   const segments = buildSegments(history, windowStart, now);
   const rangeStart = segments.length > 0 ? segments[0].start : windowStart;
   const totalRange = now - rangeStart;
@@ -59,11 +54,11 @@ export default function SpillageHistoryChart({ spillageId }: { spillageId: numbe
         Last 30 days
       </div>
 
-      {fetcher.state === "loading" && segments.length === 0 && (
+      {loading && segments.length === 0 && (
         <div style={{ color: "#898781", fontSize: 13 }}>Loading history…</div>
       )}
 
-      {fetcher.state !== "loading" && segments.length === 0 && (
+      {!loading && segments.length === 0 && (
         <div style={{ color: "#898781", fontSize: 13 }}>No history recorded yet.</div>
       )}
 
@@ -125,6 +120,13 @@ export default function SpillageHistoryChart({ spillageId }: { spillageId: numbe
                     <div style={{ color: "#c3c2b7", marginTop: 2 }}>
                       {formatDate(segment.start)} – {formatDate(segment.end)}
                     </div>
+                    {segment.precipitationMm !== null && (
+                      <div style={{ color: "#c3c2b7", marginTop: 2 }}>
+                        {segment.precipitationMm > 0
+                          ? `🌧 Raining (${segment.precipitationMm.toFixed(1)}mm)`
+                          : "☀️ Not raining"}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

@@ -1,7 +1,9 @@
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
+import { useFetcher } from "react-router";
 import type { Feature, Geometry } from "geojson";
 import type { Spillage } from "~/scripts/spillages";
+import type { SpillageHistoryEntry } from "~/scripts/spillage-types";
 import SpillageHistoryChart from "./spillage-history-chart";
 
 interface DetailsParams {
@@ -9,13 +11,34 @@ interface DetailsParams {
     setSelectedFeature: (feature: Feature<Geometry, Spillage["properties"]> | null) => void
 };
 
+function describeRain(latest: SpillageHistoryEntry | undefined): string {
+    if (!latest || latest.precipitation_mm === null) return "No data";
+    if (latest.precipitation_mm > 0) return `Yes (${latest.precipitation_mm.toFixed(1)}mm)`;
+    return "No";
+}
+
 export default function Details({ selectedFeature, setSelectedFeature }: DetailsParams) {
+    const fetcher = useFetcher<{ history: SpillageHistoryEntry[] }>();
+    const loadedFor = useRef<string | null>(null);
+    const spillageId = selectedFeature?.properties.Id ?? null;
+
+    useEffect(() => {
+        if (spillageId === null || loadedFor.current === spillageId) return;
+        loadedFor.current = spillageId;
+        fetcher.load(`/api/spillage-history/${spillageId}`);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [spillageId]);
+
     if (!selectedFeature) return null;
+
+    const history = fetcher.data?.history ?? [];
+    const rain = fetcher.state === "loading" && history.length === 0 ? "Loading…" : describeRain(history[history.length - 1]);
 
     const details = [
       { label: "Company", value: selectedFeature.properties.Company },
       { label: "Status", value: selectedFeature.properties.Status === 1 ? "Active" : "Resolved" },
       { label: "Status Start", value: new Date(selectedFeature.properties.StatusStart).toLocaleString() },
+      { label: "Raining?", value: rain },
       { label: "Latest Event Start", value: new Date(selectedFeature.properties.LatestEventStart).toLocaleString() },
       { label: "Latest Event End", value: new Date(selectedFeature.properties.LatestEventEnd).toLocaleString() },
       { label: "Receiving Water Course", value: selectedFeature.properties.ReceivingWaterCourse },
@@ -130,8 +153,8 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
               ))}
             </tbody>
           </table>
-          {selectedFeature.id != null && (
-            <SpillageHistoryChart spillageId={Number(selectedFeature.id)} />
+          {spillageId != null && (
+            <SpillageHistoryChart history={history} loading={fetcher.state === "loading"} />
           )}
         </div>
       </div>
