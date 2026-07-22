@@ -3,9 +3,14 @@ import { useEffect, useRef } from "react";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { MapContainer, TileLayer, GeoJSON, useMap } from "react-leaflet";
 import Details from "./details";
+import StatusFilter from "./status-filter";
 import { useLocation, useNavigate } from "react-router";
 import type { Spillage } from "~/scripts/spillages";
 import { STATUS_META, SpillageStatus } from "~/scripts/spillage-types";
+
+const ALL_STATUSES = Object.values(SpillageStatus).filter(
+  (value): value is SpillageStatus => typeof value === "number"
+);
 
 const MIN_ZOOM = 5;
 const MAX_ZOOM = 15;
@@ -21,7 +26,7 @@ function radiusForZoom(zoom: number): number {
 // Leaflet's GeoJSON layer only calls pointToLayer once, at creation, so the
 // initial zoom's radius sticks even as the user zooms. This keeps every
 // circleMarker's radius in sync with the current zoom level instead.
-function ZoomScaledMarkers({ layerRef }: { layerRef: React.RefObject<L.GeoJSON | null> }) {
+function ZoomScaledMarkers({ layerRef, layerKey }: { layerRef: React.RefObject<L.GeoJSON | null>; layerKey: string }) {
   const map = useMap();
 
   useEffect(() => {
@@ -39,7 +44,9 @@ function ZoomScaledMarkers({ layerRef }: { layerRef: React.RefObject<L.GeoJSON |
     return () => {
       map.off("zoomend", updateRadii);
     };
-  }, [map, layerRef]);
+    // layerKey changes whenever the GeoJSON layer remounts (e.g. status filter
+    // toggled), so re-run to size the freshly created markers correctly.
+  }, [map, layerRef, layerKey]);
 
   return null;
 }
@@ -60,6 +67,20 @@ export default function SpillageMap({ data }: { data: Spillage[] }) {
     }
   }
 
+  // Derive selectedStatuses from URL param; absent means all statuses are selected
+  const statusParam = urlParams.get("status");
+  let selectedStatuses: Set<SpillageStatus>;
+  if (statusParam !== null) {
+    const parsed = statusParam
+      .split(",")
+      .filter(s => s !== "")
+      .map(s => Number(s))
+      .filter((n): n is SpillageStatus => ALL_STATUSES.includes(n as SpillageStatus));
+    selectedStatuses = new Set(parsed);
+  } else {
+    selectedStatuses = new Set(ALL_STATUSES);
+  }
+
   function handleFeatureClick(feature: Feature<Geometry, Spillage["properties"]> | null) {
     const params = new URLSearchParams(location.search);
     if (feature?.properties?.Id) {
@@ -70,10 +91,31 @@ export default function SpillageMap({ data }: { data: Spillage[] }) {
     navigate({ search: params.toString() }, { replace: false });
   }
 
+  function handleStatusToggle(status: SpillageStatus) {
+    const newSelection = new Set(selectedStatuses);
+    if (newSelection.has(status)) {
+      newSelection.delete(status);
+    } else {
+      newSelection.add(status);
+    }
+
+    const params = new URLSearchParams(location.search);
+    if (newSelection.size === ALL_STATUSES.length) {
+      params.delete("status");
+    } else {
+      params.set("status", [...newSelection].join(","));
+    }
+    navigate({ search: params.toString() }, { replace: false });
+  }
+
   const geoJsonData: FeatureCollection = {
     type: "FeatureCollection",
-    features: data.filter(f => f?.geometry != null) as unknown as Feature[]
+    features: data.filter(f => f?.geometry != null && selectedStatuses.has(f.properties?.Status)) as unknown as Feature[]
   };
+
+  // react-leaflet's GeoJSON layer only builds markers once at mount and never
+  // reacts to `data` prop changes, so force a remount when the filter changes.
+  const statusKey = [...selectedStatuses].sort((a, b) => a - b).join(",");
 
   return (
     <div className="fullscreen-map">
@@ -87,6 +129,7 @@ export default function SpillageMap({ data }: { data: Spillage[] }) {
       >
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <GeoJSON
+          key={statusKey}
           ref={geoJsonRef}
           data={geoJsonData}
           pointToLayer={(feature, latlng) =>
@@ -104,8 +147,9 @@ export default function SpillageMap({ data }: { data: Spillage[] }) {
             });
           }}
         />
-        <ZoomScaledMarkers layerRef={geoJsonRef} />
+        <ZoomScaledMarkers layerRef={geoJsonRef} layerKey={statusKey} />
       </MapContainer>
+      <StatusFilter selectedStatuses={selectedStatuses} onToggle={handleStatusToggle} />
       {selectedFeature && (
         <Details selectedFeature={selectedFeature} setSelectedFeature={handleFeatureClick} />
       )}
