@@ -1,0 +1,2 @@
+# bind-mounted sqlite data for docker-compose.yml (app/poller services)
+/data/

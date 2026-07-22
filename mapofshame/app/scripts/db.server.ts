@@ -5,14 +5,17 @@ import path from "node:path";
 const dbPath = process.env.DB_PATH ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "local.db");
 const db = new Database(dbPath);
 
+// ExternalId (e.g. "SVT01998") is the stable sensor identifier from the ArcGIS
+// feed. Its `id`/OBJECTID fields are just per-poll record ids and are not stable
+// across polls, so they're kept as informational columns only, never as identity.
 db.exec(`
     CREATE TABLE IF NOT EXISTS spillages (
-        id INTEGER PRIMARY KEY,
+        ExternalId TEXT PRIMARY KEY,
+        id INTEGER,
         types TEXT,
         geometry_type TEXT,
         geometry_coordinates TEXT,
         OBJECTID INTEGER,
-        ExternalId TEXT,
         Company TEXT,
         Status INTEGER,
         StatusStart INTEGER,
@@ -26,13 +29,15 @@ db.exec(`
 `);
 
 // status matches SpillageStatus: -1 = Offline, 0 = Stop (not spilling), 1 = Start (spilling)
+// precipitation_mm: mm of rain at record time, null = no data (predates the weather feature, or fetch failed)
 db.exec(`
     CREATE TABLE IF NOT EXISTS spillage_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        spillage_id INTEGER,
+        spillage_id TEXT,
         status INTEGER,
         recorded_at INTEGER,
-        FOREIGN KEY (spillage_id) REFERENCES spillages(id)
+        precipitation_mm REAL,
+        FOREIGN KEY (spillage_id) REFERENCES spillages(ExternalId)
     );
     CREATE INDEX IF NOT EXISTS spillage_id_idx ON spillage_history (spillage_id);
 `);
