@@ -18,7 +18,9 @@ body {
 
 #root, #app, main, .fullscreen-map {
   height: 100vh;
+  height: 100dvh;
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100vw;
   min-width: 100vw;
   margin: 0;

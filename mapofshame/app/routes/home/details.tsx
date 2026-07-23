@@ -1,5 +1,5 @@
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import type { Feature, Geometry } from "geojson";
 import type { Spillage } from "~/scripts/spillages";
@@ -11,6 +11,26 @@ interface DetailsParams {
     setSelectedFeature: (feature: Feature<Geometry, Spillage["properties"]> | null) => void
 };
 
+// Below this width the details panel takes over the whole screen instead of
+// floating as a card, matching Tailwind's default `sm` breakpoint.
+const MOBILE_BREAKPOINT = "(max-width: 640px)";
+
+function useIsMobile(): boolean {
+    const [isMobile, setIsMobile] = useState(() =>
+        typeof window !== "undefined" ? window.matchMedia(MOBILE_BREAKPOINT).matches : false
+    );
+
+    useEffect(() => {
+        const mql = window.matchMedia(MOBILE_BREAKPOINT);
+        const onChange = () => setIsMobile(mql.matches);
+        onChange();
+        mql.addEventListener("change", onChange);
+        return () => mql.removeEventListener("change", onChange);
+    }, []);
+
+    return isMobile;
+}
+
 function describeRain(latest: SpillageHistoryEntry | undefined): string {
     if (!latest || latest.precipitation_mm === null) return "No data";
     if (latest.precipitation_mm > 0) return `Yes (${latest.precipitation_mm.toFixed(1)}mm)`;
@@ -21,6 +41,7 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
     const fetcher = useFetcher<{ history: SpillageHistoryEntry[] }>();
     const loadedFor = useRef<string | null>(null);
     const spillageId = selectedFeature?.properties.Id ?? null;
+    const isMobile = useIsMobile();
 
     useEffect(() => {
         if (spillageId === null || loadedFor.current === spillageId) return;
@@ -71,7 +92,18 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
 
     return (
       <div
-        style={{
+        style={isMobile ? {
+          position: "fixed",
+          inset: 0,
+          width: "100%",
+          background: "#fff",
+          color: "#222",
+          zIndex: 1000,
+          maxHeight: "100%",
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column"
+        } : {
           position: "absolute",
           top: 20,
           right: 20,
@@ -92,9 +124,11 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
           style={{
             background: "#1976d2",
             color: "#fff",
-            padding: "18px 24px 18px 24px",
-            borderTopLeftRadius: 10,
-            borderTopRightRadius: 10,
+            padding: isMobile
+              ? "calc(18px + env(safe-area-inset-top)) 24px 18px 24px"
+              : "18px 24px 18px 24px",
+            borderTopLeftRadius: isMobile ? 0 : 10,
+            borderTopRightRadius: isMobile ? 0 : 10,
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
@@ -123,7 +157,7 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
         {/* Details Table */}
         <div
           style={{
-            padding: 24,
+            padding: isMobile ? "24px 24px calc(24px + env(safe-area-inset-bottom)) 24px" : 24,
             overflowY: "auto",
             flex: 1,
           }}
