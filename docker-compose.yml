@@ -1,5 +1,6 @@
 services:
   app:
+    image: ghcr.io/danielashare/stw-map-of-shame:${IMAGE_TAG:-latest}
     build: ./mapofshame
     environment:
       - DB_PATH=/data/local.db
@@ -9,6 +10,7 @@ services:
       - "3000:3000"
 
   poller:
+    image: ghcr.io/danielashare/stw-map-of-shame:${IMAGE_TAG:-latest}
     build: ./mapofshame
     command: /poller.sh
     environment:
