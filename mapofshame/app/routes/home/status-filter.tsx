@@ -20,7 +20,14 @@ export default function StatusFilter({ selectedStatuses, onToggle }: StatusFilte
   );
 
   return (
-    <div style={{ position: "absolute", bottom: 20, left: 20, zIndex: 1000 }}>
+    <div
+      style={{
+        position: "absolute",
+        bottom: "calc(20px + env(safe-area-inset-bottom))",
+        left: "calc(20px + env(safe-area-inset-left))",
+        zIndex: 1000,
+      }}
+    >
       {expanded && (
         <div
           style={{

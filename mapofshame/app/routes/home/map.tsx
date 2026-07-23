@@ -149,6 +149,21 @@ export default function SpillageMap({ data }: { data: Spillage[] }) {
         />
         <ZoomScaledMarkers layerRef={geoJsonRef} layerKey={statusKey} />
       </MapContainer>
+      {/* Fades the map into the status bar / notch / Dynamic Island area
+          instead of leaving bare tiles showing through there, and keeps the
+          iOS status bar icons legible against light-colored tiles. */}
+      <div
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          height: "calc(env(safe-area-inset-top, 0px) + 48px)",
+          background: "linear-gradient(to bottom, rgba(0,0,0,0.35), rgba(0,0,0,0))",
+          pointerEvents: "none",
+          zIndex: 900,
+        }}
+      />
       <StatusFilter selectedStatuses={selectedStatuses} onToggle={handleStatusToggle} />
       {selectedFeature && (
         <Details selectedFeature={selectedFeature} setSelectedFeature={handleFeatureClick} />
