@@ -174,18 +174,25 @@ async function writeSpillageHistory(spillages: Spillage[], recordedAt: number) {
     insertChanged(changed);
 }
 
-function fetchSpillageHistory(spillageId: string, since: number): SpillageHistoryEntry[] {
-    const priorState = db.prepare(`
-        SELECT status, recorded_at, precipitation_mm FROM spillage_history
-        WHERE spillage_id = ? AND recorded_at < ?
-        ORDER BY recorded_at DESC LIMIT 1
-    `).get(spillageId, since) as SpillageHistoryEntry | undefined;
+function fetchSpillageHistory(spillageId: string, since: number | null, until: number | null): SpillageHistoryEntry[] {
+    const priorState = since !== null
+        ? db.prepare(`
+            SELECT status, recorded_at, precipitation_mm FROM spillage_history
+            WHERE spillage_id = ? AND recorded_at < ?
+            ORDER BY recorded_at DESC LIMIT 1
+        `).get(spillageId, since) as SpillageHistoryEntry | undefined
+        : undefined;
+
+    const conditions = ["spillage_id = ?"];
+    const params: (string | number)[] = [spillageId];
+    if (since !== null) { conditions.push("recorded_at >= ?"); params.push(since); }
+    if (until !== null) { conditions.push("recorded_at <= ?"); params.push(until); }
 
     const withinWindow = db.prepare(`
         SELECT status, recorded_at, precipitation_mm FROM spillage_history
-        WHERE spillage_id = ? AND recorded_at >= ?
+        WHERE ${conditions.join(" AND ")}
         ORDER BY recorded_at ASC
-    `).all(spillageId, since) as SpillageHistoryEntry[];
+    `).all(...params) as SpillageHistoryEntry[];
 
     return priorState ? [priorState, ...withinWindow] : withinWindow;
 }

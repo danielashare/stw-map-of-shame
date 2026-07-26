@@ -5,6 +5,7 @@ import type { Feature, Geometry } from "geojson";
 import type { Spillage } from "~/scripts/spillages";
 import type { SpillageHistoryEntry } from "~/scripts/spillage-types";
 import SpillageHistoryChart from "./spillage-history-chart";
+import SpillageHistoryExport from "./spillage-history-export";
 
 interface DetailsParams {
     selectedFeature: Feature<Geometry, Spillage["properties"]> | null,
@@ -188,7 +189,10 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
             </tbody>
           </table>
           {spillageId != null && (
-            <SpillageHistoryChart history={history} loading={fetcher.state === "loading"} />
+            <>
+              <SpillageHistoryChart history={history} loading={fetcher.state === "loading"} />
+              <SpillageHistoryExport spillageId={spillageId} />
+            </>
           )}
         </div>
       </div>
