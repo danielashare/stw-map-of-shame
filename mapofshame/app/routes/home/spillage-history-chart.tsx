@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { SpillageStatus, STATUS_META, type SpillageHistoryEntry } from "~/scripts/spillage-types";
 
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -39,8 +39,56 @@ interface SpillageHistoryChartProps {
   loading: boolean;
 }
 
+const TOOLTIP_EDGE_MARGIN = 8;
+
+// The tooltip should stay within whichever ancestor actually clips/scrolls it
+// (e.g. the details panel's scrollable body), not just the browser window —
+// on desktop the panel is a fixed-width card far from the window edges.
+function findClippingAncestor(el: HTMLElement): HTMLElement | null {
+  let node = el.parentElement;
+  while (node && node !== document.body) {
+    const { overflowX, overflowY } = getComputedStyle(node);
+    if (/(auto|scroll|hidden)/.test(overflowX) || /(auto|scroll|hidden)/.test(overflowY)) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
 export default function SpillageHistoryChart({ history, loading }: SpillageHistoryChartProps) {
   const [hovered, setHovered] = useState<number | null>(null);
+  const [tooltipOffset, setTooltipOffset] = useState(0);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (hovered === null || !tooltipRef.current) return;
+
+    const tooltip = tooltipRef.current;
+    const rect = tooltip.getBoundingClientRect();
+    const boundsEl = findClippingAncestor(tooltip);
+    const bounds = boundsEl?.getBoundingClientRect() ?? {
+      left: 0,
+      right: window.innerWidth,
+    };
+
+    // rect already reflects the previously-applied offset, so back it out to find
+    // where the tooltip would sit if it were still centered (offset 0).
+    const idealLeft = rect.left - tooltipOffset;
+    const idealRight = rect.right - tooltipOffset;
+
+    let offset = 0;
+    if (idealRight > bounds.right - TOOLTIP_EDGE_MARGIN) {
+      offset = bounds.right - TOOLTIP_EDGE_MARGIN - idealRight;
+    } else if (idealLeft < bounds.left + TOOLTIP_EDGE_MARGIN) {
+      offset = bounds.left + TOOLTIP_EDGE_MARGIN - idealLeft;
+    }
+
+    if (offset !== tooltipOffset) setTooltipOffset(offset);
+    // tooltipOffset intentionally omitted: it's read to un-apply the previous
+    // offset above, not to retrigger this effect on its own change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hovered]);
 
   const now = Date.now();
   const windowStart = now - WINDOW_MS;
@@ -99,11 +147,12 @@ export default function SpillageHistoryChart({ history, loading }: SpillageHisto
               >
                 {hovered === index && (
                   <div
+                    ref={tooltipRef}
                     style={{
                       position: "absolute",
                       bottom: "calc(100% + 8px)",
                       left: "50%",
-                      transform: "translateX(-50%)",
+                      transform: `translateX(calc(-50% + ${tooltipOffset}px))`,
                       background: "#0b0b0b",
                       color: "#fff",
                       padding: "6px 10px",
