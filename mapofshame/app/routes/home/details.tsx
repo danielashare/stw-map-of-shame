@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import type { Feature, Geometry } from "geojson";
 import type { Spillage } from "~/scripts/spillages";
-import type { SpillageHistoryEntry } from "~/scripts/spillage-types";
+import { RAINFALL_LOOKBACK_HOURS, type SpillageHistoryEntry } from "~/scripts/spillage-types";
 import SpillageHistoryChart from "./spillage-history-chart";
 import SpillageHistoryExport from "./spillage-history-export";
 
@@ -32,14 +32,14 @@ function useIsMobile(): boolean {
     return isMobile;
 }
 
-function describeRain(latest: SpillageHistoryEntry | undefined): string {
-    if (!latest || latest.precipitation_mm === null) return "No data";
-    if (latest.precipitation_mm > 0) return `Yes (${latest.precipitation_mm.toFixed(1)}mm)`;
-    return "No";
+function describeRain(rainfallPrecedingMm: number | null): string {
+    if (rainfallPrecedingMm === null) return "No data";
+    if (rainfallPrecedingMm > 0) return `${rainfallPrecedingMm.toFixed(1)}mm in preceding ${RAINFALL_LOOKBACK_HOURS}h`;
+    return `No rain in preceding ${RAINFALL_LOOKBACK_HOURS}h`;
 }
 
 export default function Details({ selectedFeature, setSelectedFeature }: DetailsParams) {
-    const fetcher = useFetcher<{ history: SpillageHistoryEntry[] }>();
+    const fetcher = useFetcher<{ history: SpillageHistoryEntry[]; rainfallPrecedingMm: number | null }>();
     const loadedFor = useRef<string | null>(null);
     const spillageId = selectedFeature?.properties.Id ?? null;
     const isMobile = useIsMobile();
@@ -54,13 +54,16 @@ export default function Details({ selectedFeature, setSelectedFeature }: Details
     if (!selectedFeature) return null;
 
     const history = fetcher.data?.history ?? [];
-    const rain = fetcher.state === "loading" && history.length === 0 ? "Loading…" : describeRain(history[history.length - 1]);
+    const rain =
+      fetcher.state === "loading" && history.length === 0
+        ? "Loading…"
+        : describeRain(fetcher.data?.rainfallPrecedingMm ?? null);
 
     const details = [
       { label: "Company", value: selectedFeature.properties.Company },
       { label: "Status", value: selectedFeature.properties.Status === 1 ? "Active" : "Resolved" },
       { label: "Status Start", value: new Date(selectedFeature.properties.StatusStart).toLocaleString() },
-      { label: "Raining?", value: rain },
+      { label: `Rainfall (${RAINFALL_LOOKBACK_HOURS}h)`, value: rain },
       { label: "Latest Event Start", value: new Date(selectedFeature.properties.LatestEventStart).toLocaleString() },
       { label: "Latest Event End", value: new Date(selectedFeature.properties.LatestEventEnd).toLocaleString() },
       { label: "Receiving Water Course", value: selectedFeature.properties.ReceivingWaterCourse },

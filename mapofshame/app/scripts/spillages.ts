@@ -1,8 +1,25 @@
 import type { Feature } from "geojson";
 import { URL } from "url";
 import db from "./db.server";
-import { SpillageStatus, type Spillage, type SpillageHistoryEntry } from "./spillage-types";
-import { fetchCurrentPrecipitation } from "./weather.server";
+import { SpillageStatus, type Spillage, type SpillageHistoryEntry, type RainfallEntry } from "./spillage-types";
+import { fetchCurrentPrecipitation, fetchRainfallHistory, gridKeyForLocation, type WeatherLocation } from "./weather.server";
+
+// Only run the full-fleet rainfall poll this often - hourly data doesn't
+// change on a 15-minute cadence, so there's no need to hit Open-Meteo every
+// cron tick. past_days=2 gives comfortable overlap in case a run is missed.
+const RAINFALL_POLL_INTERVAL_MS = 3 * 60 * 60 * 1000;
+const RAINFALL_PAST_DAYS = 2;
+
+// Sanity bounds for the ArcGIS feed's lat/lon - the feed occasionally has a
+// bad row (e.g. a sensor reported at ~75°N, nowhere near the Severn Trent
+// service area) that would otherwise waste a request and pollute
+// rainfall_history with a meaningless reading.
+const UK_LAT_RANGE: [number, number] = [49, 61];
+const UK_LON_RANGE: [number, number] = [-8, 2];
+
+function isPlausibleUkLocation(lat: number, lon: number): boolean {
+    return lat >= UK_LAT_RANGE[0] && lat <= UK_LAT_RANGE[1] && lon >= UK_LON_RANGE[0] && lon <= UK_LON_RANGE[1];
+}
 
 async function fetchSpillages(): Promise<Spillage[]> {
     let allData: Spillage[] = [];
@@ -197,6 +214,87 @@ function fetchSpillageHistory(spillageId: string, since: number | null, until: n
     return priorState ? [priorState, ...withinWindow] : withinWindow;
 }
 
+async function pollRainfallHistory(now: number): Promise<void> {
+    const lastRun = db.prepare(`SELECT value FROM rainfall_poll_meta WHERE key = 'last_run'`).get() as
+        | { value: number }
+        | undefined;
+    if (lastRun && now - lastRun.value < RAINFALL_POLL_INTERVAL_MS) {
+        console.log(`Skipping rainfall poll - last ran ${Math.round((now - lastRun.value) / 60000)} minute(s) ago`);
+        return;
+    }
+
+    const locations = db.prepare(`
+        SELECT Latitude, Longitude FROM spillages WHERE Latitude IS NOT NULL AND Longitude IS NOT NULL
+    `).all() as { Latitude: number; Longitude: number }[];
+
+    const buckets = new Map<string, WeatherLocation>();
+    for (const { Latitude, Longitude } of locations) {
+        if (!isPlausibleUkLocation(Latitude, Longitude)) continue;
+        const gridKey = gridKeyForLocation(Latitude, Longitude);
+        if (!buckets.has(gridKey)) {
+            buckets.set(gridKey, { id: gridKey, lat: Latitude, lon: Longitude });
+        }
+    }
+
+    console.log(`Polling rainfall history for ${buckets.size} grid cell(s) covering ${locations.length} sensor(s)`);
+
+    const rainfallByGridKey = await fetchRainfallHistory([...buckets.values()], RAINFALL_PAST_DAYS);
+
+    const upsert = db.prepare(`
+        INSERT INTO rainfall_history (grid_key, recorded_at, precipitation_mm) VALUES (?, ?, ?)
+        ON CONFLICT(grid_key, recorded_at) DO UPDATE SET precipitation_mm = excluded.precipitation_mm
+    `);
+    // fetchRainfallHistory requests forecast_days=1 so today-so-far is covered
+    // (past_days only reaches back through full days before today), but that
+    // also returns Open-Meteo's *predicted* precipitation for the rest of
+    // today. Drop anything past "now" here so a forecast guess never gets
+    // persisted as if it were an actual recorded reading - the next poll,
+    // once those hours are genuinely in the past, will fill them in for real.
+    const upsertAll = db.transaction((entries: [string, { recordedAt: number; precipitationMm: number | null }[]][]) => {
+        for (const [gridKey, hourly] of entries) {
+            for (const point of hourly) {
+                if (point.recordedAt > now) continue;
+                upsert.run(gridKey, point.recordedAt, point.precipitationMm);
+            }
+        }
+    });
+    upsertAll([...rainfallByGridKey.entries()]);
+
+    db.prepare(`
+        INSERT INTO rainfall_poll_meta (key, value) VALUES ('last_run', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(now);
+}
+
+// Sums precipitation_mm across rainfall, optionally restricted to entries
+// with recorded_at in (windowStart, windowEnd]. Returns null only when there's
+// no data at all in range - a partial gap (e.g. one missed hour) still
+// contributes a (lower-bound) sum rather than reporting "no data" outright.
+function sumRainfall(rainfall: RainfallEntry[], windowStart?: number, windowEnd?: number): number | null {
+    const inWindow = rainfall.filter(
+        (r) =>
+            r.precipitation_mm !== null &&
+            (windowStart === undefined || r.recorded_at > windowStart) &&
+            (windowEnd === undefined || r.recorded_at <= windowEnd)
+    );
+    if (inWindow.length === 0) return null;
+    return inWindow.reduce((sum, r) => sum + (r.precipitation_mm as number), 0);
+}
+
+function fetchRainfallForSpillage(externalId: string, since: number, until: number): RainfallEntry[] {
+    const spillage = db.prepare(`SELECT Latitude, Longitude FROM spillages WHERE ExternalId = ?`).get(externalId) as
+        | { Latitude: number; Longitude: number }
+        | undefined;
+    if (!spillage) return [];
+
+    const gridKey = gridKeyForLocation(spillage.Latitude, spillage.Longitude);
+    return db.prepare(`
+        SELECT recorded_at, precipitation_mm FROM rainfall_history
+        WHERE grid_key = ? AND recorded_at >= ? AND recorded_at <= ?
+        ORDER BY recorded_at ASC
+    `).all(gridKey, since, until) as RainfallEntry[];
+}
+
 function describeStatusCounts(spillages: Spillage[]): string {
     const counts = new Map<SpillageStatus, number>();
     for (const spillage of spillages) {
@@ -220,7 +318,11 @@ export {
     fetchSpillagesFromDB,
     fetchAndStoreSpillages,
     fetchSpillageHistory,
+    pollRainfallHistory,
+    fetchRainfallForSpillage,
+    sumRainfall,
     SpillageStatus,
     type Spillage,
     type SpillageHistoryEntry,
+    type RainfallEntry,
 };

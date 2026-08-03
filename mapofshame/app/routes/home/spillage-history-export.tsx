@@ -4,9 +4,18 @@ interface SpillageHistoryExportProps {
   spillageId: string;
 }
 
+// The export CSV now includes a full hourly rainfall timeline (not just one
+// reading per status change), so an unbounded export could pull a sensor's
+// entire history. Default to a bounded range instead of leaving it blank.
+const DEFAULT_RANGE_DAYS = 30;
+
+function formatDateInput(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
 export default function SpillageHistoryExport({ spillageId }: SpillageHistoryExportProps) {
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState(() => formatDateInput(new Date(Date.now() - DEFAULT_RANGE_DAYS * 24 * 60 * 60 * 1000)));
+  const [to, setTo] = useState(() => formatDateInput(new Date()));
 
   const invalidRange = from !== "" && to !== "" && from > to;
 
@@ -62,7 +71,9 @@ export default function SpillageHistoryExport({ spillageId }: SpillageHistoryExp
       {invalidRange && (
         <div style={{ color: "#d03b3b", fontSize: 12, marginTop: 6 }}>"From" date must be before "To" date.</div>
       )}
-      <div style={{ color: "#898781", fontSize: 11, marginTop: 6 }}>Leave blank to export all recorded history.</div>
+      <div style={{ color: "#898781", fontSize: 11, marginTop: 6 }}>
+        Defaults to the last {DEFAULT_RANGE_DAYS} days — clear both fields to export all recorded history.
+      </div>
     </div>
   );
 }
