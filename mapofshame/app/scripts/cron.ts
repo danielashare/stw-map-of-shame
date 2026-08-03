@@ -1,6 +1,11 @@
-import { fetchAndStoreSpillages } from "./spillages";
+import { fetchAndStoreSpillages, pollRainfallHistory } from "./spillages";
 
-fetchAndStoreSpillages().catch((err) => {
-  console.error("Error running fetchAndStoreSpillages:", err);
+async function run() {
+  await fetchAndStoreSpillages();
+  await pollRainfallHistory(Date.now());
+}
+
+run().catch((err) => {
+  console.error("Error running scheduled poll:", err);
   process.exit(1);
 });

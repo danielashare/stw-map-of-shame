@@ -22,7 +22,7 @@ Planned features in order of importance:
 - Have a spillage sensor state filter on the main map page (Done)
 - A integration with a weather service that can determine if it was raining at the sensor location at the time of a spillage (Done)
 - Make the website mobile friendly (Done)
-- Perhaps some way to export a report about a spillage sensor that could be sent on an email
+- Perhaps some way to export a report about a spillage sensor that could be sent on an email (Done)
 - Dedupe and simplify the codebase as much as possible 
 
 ## Technology Used For Development

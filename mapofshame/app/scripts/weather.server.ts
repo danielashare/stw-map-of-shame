@@ -4,6 +4,11 @@ export interface WeatherLocation {
     lon: number;
 }
 
+export interface HourlyRainfall {
+    recordedAt: number;
+    precipitationMm: number | null;
+}
+
 const MAX_LOCATIONS_PER_REQUEST = 100;
 
 // Sensors within this distance of each other share a single weather reading.
@@ -11,6 +16,16 @@ const MAX_LOCATIONS_PER_REQUEST = 100;
 // sensors would likely get near-identical readings even if queried individually.
 const CLUSTER_RADIUS_MILES = 2;
 const EARTH_RADIUS_MILES = 3958.8;
+
+// Same 2-mile idea as CLUSTER_RADIUS_MILES, but as a fixed grid rather than
+// leader-clustering: leader-clustering's output depends on input order/set,
+// which is fine for a one-off "changed sensors this poll" batch but unusable
+// as a persistent key for a continuous rainfall time series - a sensor needs
+// to map to the same bucket every run regardless of what else is in the feed.
+const GRID_CELL_MILES = 2;
+// Longitude step uses a fixed reference latitude (~52°N, center of the Severn
+// Trent region) rather than per-point cos(lat) - fine at this regional scale.
+const GRID_REFERENCE_LATITUDE = 52;
 
 interface LocationCluster {
     leader: WeatherLocation;
@@ -48,32 +63,37 @@ function clusterByProximity(locations: WeatherLocation[], radiusMiles: number): 
     return clusters;
 }
 
-async function fetchCurrentPrecipitation(locations: WeatherLocation[]): Promise<Map<string, number | null>> {
-    const results = new Map<string, number | null>();
+// Deterministic bucket key for a lat/lon, independent of poll order or which
+// other sensors exist that run - unlike clusterByProximity above.
+function gridKeyForLocation(lat: number, lon: number): string {
+    const latStep = GRID_CELL_MILES / 69.0;
+    const lonStep = GRID_CELL_MILES / (69.0 * Math.cos((GRID_REFERENCE_LATITUDE * Math.PI) / 180));
+    return `${Math.round(lat / latStep)}:${Math.round(lon / lonStep)}`;
+}
+
+// Chunks locations into batches of MAX_LOCATIONS_PER_REQUEST, issues one
+// Open-Meteo request per batch (URL built by buildUrl), and extracts a
+// per-location result via extractValue. Shared 429/error handling: aborts all
+// remaining batches on a 429 (no retry), logs and continues past other
+// failures so one bad batch doesn't lose the rest of the run.
+async function batchOpenMeteoRequest<T>(
+    locations: WeatherLocation[],
+    buildUrl: (batch: WeatherLocation[]) => URL,
+    extractValue: (entry: any) => T
+): Promise<Map<string, T>> {
+    const results = new Map<string, T>();
     if (locations.length === 0) return results;
 
-    const clusters = clusterByProximity(locations, CLUSTER_RADIUS_MILES);
-    console.log(
-        `Grouped ${locations.length} location(s) into ${clusters.length} weather request(s) ` +
-        `(within ${CLUSTER_RADIUS_MILES} miles of each other)`
-    );
-
-    for (let i = 0; i < clusters.length; i += MAX_LOCATIONS_PER_REQUEST) {
-        const batch = clusters.slice(i, i + MAX_LOCATIONS_PER_REQUEST);
+    for (let i = 0; i < locations.length; i += MAX_LOCATIONS_PER_REQUEST) {
+        const batch = locations.slice(i, i + MAX_LOCATIONS_PER_REQUEST);
         try {
-            const url = new URL("https://api.open-meteo.com/v1/forecast");
-            url.searchParams.set("latitude", batch.map((c) => c.leader.lat.toString()).join(","));
-            url.searchParams.set("longitude", batch.map((c) => c.leader.lon.toString()).join(","));
-            url.searchParams.set("current", "precipitation");
-            url.searchParams.set("timezone", "UTC");
-
-            const response = await fetch(url.toString());
+            const response = await fetch(buildUrl(batch).toString());
             if (response.status === 429) {
-                const remainingClusters = clusters.length - i;
-                const remainingRequests = Math.ceil(remainingClusters / MAX_LOCATIONS_PER_REQUEST);
+                const remaining = locations.length - i;
+                const remainingRequests = Math.ceil(remaining / MAX_LOCATIONS_PER_REQUEST);
                 console.error(
                     `Weather API rate limit hit (429) - abandoning remaining weather lookups this run ` +
-                    `(${remainingClusters} cluster(s) across ${remainingRequests} request(s) skipped)`
+                    `(${remaining} location(s) across ${remainingRequests} request(s) skipped)`
                 );
                 break;
             }
@@ -85,12 +105,8 @@ async function fetchCurrentPrecipitation(locations: WeatherLocation[]): Promise<
             // Open-Meteo returns an array when multiple locations are requested, a single object for one.
             const entries = Array.isArray(data) ? data : [data];
 
-            batch.forEach((cluster, index) => {
-                const precipitationMm = entries[index]?.current?.precipitation;
-                const value = typeof precipitationMm === "number" ? precipitationMm : null;
-                for (const member of cluster.members) {
-                    results.set(member.id, value);
-                }
+            batch.forEach((location, index) => {
+                results.set(location.id, extractValue(entries[index]));
             });
         } catch (err) {
             console.error("Error fetching weather batch:", err);
@@ -100,4 +116,74 @@ async function fetchCurrentPrecipitation(locations: WeatherLocation[]): Promise<
     return results;
 }
 
-export { fetchCurrentPrecipitation };
+async function fetchCurrentPrecipitation(locations: WeatherLocation[]): Promise<Map<string, number | null>> {
+    const results = new Map<string, number | null>();
+    if (locations.length === 0) return results;
+
+    const clusters = clusterByProximity(locations, CLUSTER_RADIUS_MILES);
+    console.log(
+        `Grouped ${locations.length} location(s) into ${clusters.length} weather request(s) ` +
+        `(within ${CLUSTER_RADIUS_MILES} miles of each other)`
+    );
+
+    const leaderResults = await batchOpenMeteoRequest(
+        clusters.map((c) => c.leader),
+        (batch) => {
+            const url = new URL("https://api.open-meteo.com/v1/forecast");
+            url.searchParams.set("latitude", batch.map((l) => l.lat.toString()).join(","));
+            url.searchParams.set("longitude", batch.map((l) => l.lon.toString()).join(","));
+            url.searchParams.set("current", "precipitation");
+            url.searchParams.set("timezone", "UTC");
+            return url;
+        },
+        (entry) => {
+            const precipitationMm = entry?.current?.precipitation;
+            return typeof precipitationMm === "number" ? precipitationMm : null;
+        }
+    );
+
+    for (const cluster of clusters) {
+        const value = leaderResults.get(cluster.leader.id) ?? null;
+        for (const member of cluster.members) {
+            results.set(member.id, value);
+        }
+    }
+
+    return results;
+}
+
+// Fetches a rolling hourly precipitation history per grid bucket, decoupled
+// from spillage status changes - so rainfall can be captured continuously
+// rather than only at the moment a sensor's status flips. `pastDays` controls
+// how far back Open-Meteo's forecast endpoint reaches (0-92).
+async function fetchRainfallHistory(buckets: WeatherLocation[], pastDays: number): Promise<Map<string, HourlyRainfall[]>> {
+    if (buckets.length === 0) return new Map();
+
+    console.log(`Fetching ${pastDays}-day hourly rainfall history for ${buckets.length} grid cell(s)`);
+
+    return batchOpenMeteoRequest(
+        buckets,
+        (batch) => {
+            const url = new URL("https://api.open-meteo.com/v1/forecast");
+            url.searchParams.set("latitude", batch.map((l) => l.lat.toString()).join(","));
+            url.searchParams.set("longitude", batch.map((l) => l.lon.toString()).join(","));
+            url.searchParams.set("hourly", "precipitation");
+            url.searchParams.set("past_days", pastDays.toString());
+            url.searchParams.set("forecast_days", "1");
+            url.searchParams.set("timezone", "UTC");
+            return url;
+        },
+        (entry) => {
+            const times: string[] = entry?.hourly?.time ?? [];
+            const values: number[] = entry?.hourly?.precipitation ?? [];
+            return times.map((time, index) => ({
+                // Open-Meteo returns naive local-format strings when timezone=UTC
+                // is requested, i.e. UTC time without a "Z" suffix.
+                recordedAt: Date.parse(`${time}Z`),
+                precipitationMm: typeof values[index] === "number" ? values[index] : null,
+            }));
+        }
+    );
+}
+
+export { fetchCurrentPrecipitation, fetchRainfallHistory, gridKeyForLocation };
